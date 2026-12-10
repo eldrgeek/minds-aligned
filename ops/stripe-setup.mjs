@@ -146,9 +146,18 @@ export async function run({
   if (dryRun) log('  (dry run — nothing will be created)\n');
 
   /* ── 1. The Product ─────────────────────────────────────────────────── */
-  const q = encodeURIComponent(`metadata['marker']:'${PRODUCT_MARKER}'`);
-  const found = await stripe(`products/search?query=${q}`);
-  let product = found.data?.[0];
+  /* Listed, not searched. Stripe Search is eventually consistent: verified
+   * 2026-12-10 in test mode, a product created a few seconds earlier was not
+   * returned by products/search, and was a minute later. A rerun inside that
+   * window (say, after a failure on a later step) would create a second
+   * product. A plain list is read-after-write consistent. */
+  let product = null;
+  for (let after = null; !product;) {
+    const page = await stripe(`products?limit=100${after ? `&starting_after=${after}` : ''}`);
+    product = page.data?.find((p) => p.metadata?.marker === PRODUCT_MARKER) ?? null;
+    if (!page.has_more || !page.data?.length) break;
+    after = page.data[page.data.length - 1].id;
+  }
   if (product) {
     log(`  product   ${product.id}  (already there)`);
   } else if (dryRun) {

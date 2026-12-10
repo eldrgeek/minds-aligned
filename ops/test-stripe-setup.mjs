@@ -30,6 +30,7 @@ const check = (name, cond, extra = '') => {
 /* A Stripe that remembers what it was told, so a second run can find it. */
 function fakeStripe({ failWith = null } = {}) {
   const state = { products: [], prices: [], hooks: [] };
+  const decoys = [1, 2, 3].map((i) => ({ id: `prod_other${i}`, metadata: {}, name: `Unrelated ${i}` }));
   const calls = [];
   let n = 0;
   const ok = (data) => ({ ok: true, status: 200, json: async () => data });
@@ -43,9 +44,16 @@ function fakeStripe({ failWith = null } = {}) {
 
     if (failWith) return { ok: false, status: failWith.status, json: async () => ({ error: { message: failWith.message } }) };
 
-    if (path === 'products/search') {
-      const wanted = u.searchParams.get('query') || '';
-      return ok({ data: state.products.filter((p) => wanted.includes(p.metadata.marker)) });
+    // Real Stripe Search lags writes by up to a minute, so it must not be used
+    // to find what this run (or one a moment ago) created. Model the lag.
+    if (path === 'products/search') return ok({ data: [] });
+    if (path === 'products' && method === 'GET') {
+      // Paged two at a time, with decoys ahead, so the lookup must follow has_more.
+      const all = [...decoys, ...state.products];
+      const after = u.searchParams.get('starting_after');
+      const start = after ? all.findIndex((p) => p.id === after) + 1 : 0;
+      const data = all.slice(start, start + 2);
+      return ok({ data, has_more: start + 2 < all.length });
     }
     if (path === 'products' && method === 'POST') {
       const p = { id: `prod_fake${++n}`, metadata: { marker: body['metadata[marker]'] }, name: body.name };
